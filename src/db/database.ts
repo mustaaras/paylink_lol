@@ -134,11 +134,11 @@ function seedIfEmpty() {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       'list_domainliq',
-      'DomainLiq | Premium Domain Liquidation — $59 Flat & Bulk Portfolios',
-      'Direct domain liquidation marketplace for single domains at $59 flat and wholesale portfolios',
+      'DomainLiq | Domain Liquidation Marketplace — Singles from $19 & Bulk Portfolios',
+      'Direct domain liquidation marketplace for single domains starting at $19 and wholesale bulk bundles. Features verified DNS ownership, Stripe & USDC buyer protection, and instant transfer.',
       'https://domainliq.com',
       'https://domainliq.com/apple-touch-icon.png',
-      '$59 flat',
+      'From $19',
       'domains-assets',
       10.00,
       0
@@ -154,15 +154,22 @@ function seedIfEmpty() {
       'support@domainliq.com'
     );
   } else {
-    // Update existing row to clean title and $10 bid
+    // Migrate stale $59 data or generic favicon only, without overwriting future refreshes
     db.prepare(`
       UPDATE listings 
-      SET bid_amount = 10.00, 
-          title = 'DomainLiq | Premium Domain Liquidation — $59 Flat & Bulk Portfolios', 
-          tagline = 'Direct domain liquidation marketplace for single domains at $59 flat and wholesale portfolios', 
-          price_tag = '$59 flat', 
+      SET title = 'DomainLiq | Domain Liquidation Marketplace — Singles from $19 & Bulk Portfolios', 
+          tagline = 'Direct domain liquidation marketplace for single domains starting at $19 and wholesale bulk bundles. Features verified DNS ownership, Stripe & USDC buyer protection, and instant transfer.', 
+          image_url = 'https://domainliq.com/apple-touch-icon.png',
+          price_tag = 'From $19', 
           category = 'domains-assets' 
       WHERE id = ?
+        AND (
+          title LIKE '%$59%'
+          OR tagline LIKE '%$59%'
+          OR price_tag = '$59 flat'
+          OR image_url IS NULL
+          OR image_url LIKE '%google.com/s2/favicons%'
+        )
     `).run(domainliqRow.id);
   }
 
@@ -195,16 +202,6 @@ function seedIfEmpty() {
       'hello@paylink.lol'
     );
   } else {
-    db.prepare(`
-      UPDATE listings 
-      SET bid_amount = 1.00, 
-          title = 'paylink.lol — Attention Market & Real-time Leaderboard', 
-          tagline = 'Share your link for free. Pay to rank higher & get discovered on the real-time attention leaderboard.',
-          price_tag = '$1 bid',
-          category = 'leaderboards'
-      WHERE id = ?
-    `).run(paylinkRow.id);
-
     const existingPaylinkBid = db.prepare('SELECT id FROM bids WHERE listing_id = ?').get(paylinkRow.id);
     if (!existingPaylinkBid) {
       db.prepare(`
@@ -216,12 +213,49 @@ function seedIfEmpty() {
         1.00,
         'hello@paylink.lol'
       );
-    } else {
+    }
+  }
+
+  // Ensure outbound.ing exists at Rank #1 with $11 bid
+  const outboundRow = db.prepare("SELECT id FROM listings WHERE buy_url LIKE '%outbound.ing%' OR title LIKE '%outbound.ing%'").get() as { id: string } | undefined;
+
+  if (!outboundRow) {
+    db.prepare(`
+      INSERT INTO listings (id, title, tagline, buy_url, image_url, price_tag, category, bid_amount, clicks_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'list_outbound_ing',
+      'outbound.ing — Autonomous Domain Outbound on Autopilot',
+      'Autonomous domain outbound software. Discover real end-user buyers, verify emails & send 1-to-1 outreach with 0% sales commission.',
+      'https://outbound.ing',
+      'https://outbound.ing/apple-touch-icon.png',
+      null,
+      'sales-leads',
+      11.00,
+      0
+    );
+
+    db.prepare(`
+      INSERT INTO bids (id, listing_id, amount, bidder_email)
+      VALUES (?, ?, ?, ?)
+    `).run(
+      'bid_outbound_ing_seed',
+      'list_outbound_ing',
+      11.00,
+      'support@outbound.ing'
+    );
+  } else {
+    const existingOutboundBid = db.prepare('SELECT id FROM bids WHERE listing_id = ?').get(outboundRow.id);
+    if (!existingOutboundBid) {
       db.prepare(`
-        UPDATE bids 
-        SET amount = 1.00 
-        WHERE listing_id = ?
-      `).run(paylinkRow.id);
+        INSERT INTO bids (id, listing_id, amount, bidder_email)
+        VALUES (?, ?, ?, ?)
+      `).run(
+        'bid_outbound_ing_seed',
+        outboundRow.id,
+        11.00,
+        'support@outbound.ing'
+      );
     }
   }
 

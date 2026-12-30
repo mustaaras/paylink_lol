@@ -310,12 +310,12 @@
         
         <div>
           <label class="form-label">Title</label>
-          <input type="text" id="adm-edit-title" class="form-input" required maxlength="60">
+          <input type="text" id="adm-edit-title" class="form-input" required maxlength="120">
         </div>
 
         <div>
           <label class="form-label">Tagline / Description</label>
-          <input type="text" id="adm-edit-tagline" class="form-input" required maxlength="130">
+          <input type="text" id="adm-edit-tagline" class="form-input" required maxlength="240">
         </div>
 
         <div>
@@ -530,6 +530,7 @@
             <td style="text-align: right;">
               <div style="display: inline-flex; gap: 6px;">
                 <a href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener" class="admin-action-btn" title="Open Link">↗</a>
+                <button class="admin-action-btn" title="Refresh live SEO & metadata" onclick="refreshAdminListingMetadata('${item.id}', this)">⟳ SEO</button>
                 <button class="admin-action-btn" onclick="openAdminEditModal('${item.id}')">Edit</button>
                 <button class="admin-action-btn delete" onclick="deleteAdminListing('${item.id}', '${escapeHtml(item.title)}')">Delete</button>
               </div>
@@ -596,6 +597,33 @@
       } finally {
         btn.disabled = false;
         btn.innerText = 'Save Changes';
+      }
+    }
+
+    async function refreshAdminListingMetadata(id, btn) {
+      if (btn && btn.disabled) return;
+      const originalText = btn ? btn.innerText : '⟳ SEO';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = '...';
+      }
+
+      try {
+        const res = await fetch(`/api/admin/listings/${encodeURIComponent(id)}/refresh-metadata`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + adminToken }
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to refresh SEO metadata');
+
+        await loadAdminData();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        if (btn && btn.isConnected) {
+          btn.disabled = false;
+          btn.innerText = originalText;
+        }
       }
     }
 

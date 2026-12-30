@@ -1,6 +1,8 @@
 import { db, recalculateRanks } from '../db/database.js';
 import { Listing, CreateListingInput, OutbidInput, LeaderboardStats, Category } from '../types/index.js';
 import { VisitorService } from './visitorService.js';
+import { MetadataService } from './metadataService.js';
+import { SecurityService } from './securityService.js';
 import { nanoid } from 'nanoid';
 import crypto from 'crypto';
 
@@ -242,6 +244,57 @@ export class ListingService {
     })();
 
     return true;
+  }
+
+  /**
+   * Refresh live SEO metadata (title, tagline, icon) for an existing listing
+   */
+  static async refreshListingMetadata(id: string): Promise<{ listing: Listing; changed: boolean } | null> {
+    const existing = this.getListingById(id);
+    if (!existing) return null;
+
+    if (!existing.buy_url || (!existing.buy_url.startsWith('http://') && !existing.buy_url.startsWith('https://'))) {
+      throw new Error('Listing URL is invalid.');
+    }
+
+    const platformCheck = SecurityService.validateAllowedPlatform(existing.buy_url);
+    if (!platformCheck.valid) {
+      throw new Error(platformCheck.error || 'Listing URL is not allowed.');
+    }
+
+    const meta = await MetadataService.fetchMetadata(existing.buy_url);
+    if (!meta.scraped) {
+      throw new Error('Could not reach the website right now to refresh live metadata.');
+    }
+
+    const nextTitle = meta.hasTitle && meta.title.trim() ? meta.title.trim() : existing.title;
+    const nextTagline = meta.hasDescription && meta.description.trim() ? meta.description.trim() : existing.tagline;
+    const nextImageUrl = meta.hasIcon && meta.imageUrl ? meta.imageUrl.trim() : (existing.image_url || null);
+
+    const safety = SecurityService.validateContentSafety(nextTitle, nextTagline, existing.buy_url);
+    if (!safety.valid) {
+      throw new Error(safety.error || 'Refreshed metadata failed content safety check.');
+    }
+
+    const changed =
+      nextTitle !== existing.title ||
+      nextTagline !== existing.tagline ||
+      nextImageUrl !== (existing.image_url || null);
+
+    if (changed) {
+      const nowIso = new Date().toISOString();
+      db.prepare(`
+        UPDATE listings
+        SET title = ?, tagline = ?, image_url = ?, updated_at = ?
+        WHERE id = ?
+      `).run(nextTitle, nextTagline, nextImageUrl, nowIso, id);
+    }
+
+    const updated = this.getListingById(id);
+    return {
+      listing: updated || existing,
+      changed
+    };
   }
 
   /**

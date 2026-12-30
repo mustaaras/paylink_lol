@@ -694,9 +694,20 @@ function renderLeaderboard() {
 
           <div class="item-meta-row">
             <span class="meta-item meta-time">${formatTimeAgo(item.created_at)}</span>
-            <a href="/go/${item.id}" target="_blank" rel="noopener" class="meta-item meta-domain">
-              ${escapeHtml(domainName)}
-            </a>
+            <span class="meta-item meta-domain-group">
+              <a href="/go/${item.id}" target="_blank" rel="noopener" class="meta-domain">
+                ${escapeHtml(domainName)}
+              </a>
+              <button
+                type="button"
+                class="meta-refresh-btn"
+                title="Refresh live SEO & metadata"
+                aria-label="Refresh metadata for ${escapeHtml(item.title)}"
+                onclick="refreshListingMetadata('${item.id}', this)"
+              >
+                <svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.75h-2.75"/></svg>
+              </button>
+            </span>
             ${item.price_tag ? `
               <span class="meta-item meta-price-tag" title="Product Price">
                 🏷️ ${escapeHtml(item.price_tag)}
@@ -717,6 +728,46 @@ function renderLeaderboard() {
 
   buildRollingActivities();
 }
+
+window.refreshListingMetadata = async function(id, btnEl) {
+  if (!id || (btnEl && btnEl.disabled)) return;
+
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.classList.add('spinning');
+  }
+
+  try {
+    const res = await fetch(`/api/listings/${encodeURIComponent(id)}/refresh-metadata`, {
+      method: 'POST'
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to refresh metadata');
+    }
+
+    if (data.listing) {
+      const idx = allListings.findIndex(item => item.id === id);
+      if (idx !== -1) {
+        allListings[idx] = data.listing;
+      }
+      renderLeaderboard();
+      showToast(
+        data.changed
+          ? `✨ Refreshed live SEO for "${data.listing.title}"`
+          : `✓ "${data.listing.title}" is already up to date`,
+        'toast-success'
+      );
+    }
+  } catch (err) {
+    showToast(err.message || 'Could not refresh metadata', 'toast-outbid');
+  } finally {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.classList.remove('spinning');
+      btnEl.disabled = false;
+    }
+  }
+};
 
 window.focusQuickSubmit = function(cat, e) {
   if (e && typeof e.preventDefault === 'function') {

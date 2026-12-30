@@ -4,6 +4,10 @@ export interface ExtractedMetadata {
   description: string;
   imageUrl: string | null;
   faviconUrl: string | null;
+  scraped: boolean;
+  hasTitle: boolean;
+  hasDescription: boolean;
+  hasIcon: boolean;
 }
 
 export class MetadataService {
@@ -27,6 +31,7 @@ export class MetadataService {
     const defaultFavicon = `https://www.google.com/s2/favicons?domain=${domain}&sz=128`;
 
     let html = '';
+    let scraped = false;
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000); // 4 second timeout
@@ -45,6 +50,7 @@ export class MetadataService {
         // Read only first 250KB to keep it extremely fast
         const text = await response.text();
         html = text.substring(0, 250000);
+        scraped = html.trim().length > 0;
       }
     } catch (err: any) {
       console.warn(`Could not scrape ${cleanUrl}: ${err.message}. Using domain fallbacks.`);
@@ -52,47 +58,58 @@ export class MetadataService {
 
     // Extract Title
     let title = '';
-    const ogTitleMatch = html.match(/<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i) ||
-                        html.match(/<meta\s+content=["'](.*?)["']\s+property=["']og:title["']/i);
-    const twitterTitleMatch = html.match(/<meta\s+name=["']twitter:title["']\s+content=["'](.*?)["']/i);
-    const titleTagMatch = html.match(/<title[^>]*>(.*?)<\/title>/i);
+    let hasTitle = false;
+    const ogTitleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i) ||
+                         html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:title["']/i);
+    const twitterTitleMatch = html.match(/<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']*)["']/i) ||
+                              html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+name=["']twitter:title["']/i);
+    const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
 
-    if (ogTitleMatch && ogTitleMatch[1]) {
+    if (ogTitleMatch && ogTitleMatch[1]?.trim()) {
       title = ogTitleMatch[1].trim();
-    } else if (twitterTitleMatch && twitterTitleMatch[1]) {
+      hasTitle = true;
+    } else if (twitterTitleMatch && twitterTitleMatch[1]?.trim()) {
       title = twitterTitleMatch[1].trim();
-    } else if (titleTagMatch && titleTagMatch[1]) {
+      hasTitle = true;
+    } else if (titleTagMatch && titleTagMatch[1]?.trim()) {
       title = titleTagMatch[1].trim();
+      hasTitle = true;
     } else {
       // Fallback domain as title (e.g. mysaas.com)
       title = domain.replace(/^www\./, '');
     }
 
     // Clean html entities in title
-    title = decodeHtmlEntities(title);
+    title = decodeHtmlEntities(title).trim();
 
     // Extract Description / Tagline
     let description = '';
-    const ogDescMatch = html.match(/<meta\s+property=["']og:description["']\s+content=["'](.*?)["']/i) ||
-                        html.match(/<meta\s+content=["'](.*?)["']\s+property=["']og:description["']/i);
-    const metaDescMatch = html.match(/<meta\s+name=["']description["']\s+content=["'](.*?)["']/i) ||
-                          html.match(/<meta\s+content=["'](.*?)["']\s+name=["']description["']/i);
-    const twitterDescMatch = html.match(/<meta\s+name=["']twitter:description["']\s+content=["'](.*?)["']/i);
+    let hasDescription = false;
+    const ogDescMatch = html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i) ||
+                        html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:description["']/i);
+    const metaDescMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
+                          html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i);
+    const twitterDescMatch = html.match(/<meta[^>]+name=["']twitter:description["'][^>]+content=["']([^"']*)["']/i) ||
+                             html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+name=["']twitter:description["']/i);
 
-    if (ogDescMatch && ogDescMatch[1]) {
+    if (ogDescMatch && ogDescMatch[1]?.trim()) {
       description = ogDescMatch[1].trim();
-    } else if (metaDescMatch && metaDescMatch[1]) {
+      hasDescription = true;
+    } else if (metaDescMatch && metaDescMatch[1]?.trim()) {
       description = metaDescMatch[1].trim();
-    } else if (twitterDescMatch && twitterDescMatch[1]) {
+      hasDescription = true;
+    } else if (twitterDescMatch && twitterDescMatch[1]?.trim()) {
       description = twitterDescMatch[1].trim();
+      hasDescription = true;
     } else {
       description = `Direct link to ${title}`;
     }
 
-    description = decodeHtmlEntities(description);
+    description = decodeHtmlEntities(description).trim();
 
     // Extract high-resolution brand favicon or logo (never og:image banner)
     let faviconUrl: string | null = null;
+    let hasIcon = false;
 
     // 1. Check apple-touch-icon (highest quality square brand icon)
     const appleIconMatch = html.match(/<link[^>]+rel=["']apple-touch-icon(?:-precomposed)?["'][^>]+href=["']([^"']+)["']/i) ||
@@ -107,10 +124,13 @@ export class MetadataService {
 
     if (appleIconMatch && appleIconMatch[1]) {
       faviconUrl = resolveUrl(appleIconMatch[1].trim(), cleanUrl);
+      hasIcon = Boolean(faviconUrl);
     } else if (svgIconMatch && svgIconMatch[1]) {
       faviconUrl = resolveUrl(svgIconMatch[1].trim(), cleanUrl);
+      hasIcon = Boolean(faviconUrl);
     } else if (standardIconMatch && standardIconMatch[1]) {
       faviconUrl = resolveUrl(standardIconMatch[1].trim(), cleanUrl);
+      hasIcon = Boolean(faviconUrl);
     }
 
     // High-res Google Social Favicon V2 fallback if none in HTML
@@ -120,10 +140,14 @@ export class MetadataService {
 
     return {
       url: cleanUrl,
-      title: title.substring(0, 70),
-      description: description.substring(0, 140),
+      title: title.substring(0, 120),
+      description: description.substring(0, 240),
       imageUrl: faviconUrl,
-      faviconUrl: faviconUrl
+      faviconUrl: faviconUrl,
+      scraped,
+      hasTitle,
+      hasDescription,
+      hasIcon
     };
   }
 }

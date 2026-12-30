@@ -250,6 +250,35 @@ app.put('/api/admin/listings/:id', requireAdmin, (req: Request, res: Response) =
   res.json({ success: true, listing: updated });
 });
 
+// Per-listing cooldown for public live metadata refresh
+const metadataRefreshCooldowns = new Map<string, number>();
+const METADATA_REFRESH_COOLDOWN_MS = 15_000;
+
+// Admin: Refresh live SEO/metadata for a listing (no cooldown)
+app.post('/api/admin/listings/:id/refresh-metadata', requireAdmin, async (req: Request, res: Response) => {
+  const id = req.params.id as string;
+  try {
+    const result = await ListingService.refreshListingMetadata(id);
+    if (!result) {
+      res.status(404).json({ error: 'Listing not found' });
+      return;
+    }
+
+    if (result.changed) {
+      broadcastSSE('leaderboard_update', {
+        listings: ListingService.getListings(),
+        stats: ListingService.getStats()
+      });
+    }
+
+    res.json({ success: true, changed: result.changed, listing: result.listing });
+  } catch (err: any) {
+    console.error('Error refreshing listing metadata (admin):', err);
+    const isReachError = err.message && err.message.includes('Could not reach');
+    res.status(isReachError ? 502 : 400).json({ error: err.message || 'Failed to refresh metadata' });
+  }
+});
+
 // Admin: Delete / Moderate a listing
 app.delete('/api/admin/listings/:id', requireAdmin, (req: Request, res: Response) => {
   const id = req.params.id as string;
@@ -336,7 +365,39 @@ app.get('/api/listings/:id', (req: Request, res: Response) => {
   res.json(listing);
 });
 
-// Leaderboard aggregate stats
+// Refresh live SEO/metadata for an existing listing (with per-listing cooldown)
+app.post('/api/listings/:id/refresh-metadata', async (req: Request, res: Response) => {
+  const listingId = req.params.id as string;
+  const lastRefresh = metadataRefreshCooldowns.get(listingId);
+  if (lastRefresh && Date.now() - lastRefresh < METADATA_REFRESH_COOLDOWN_MS) {
+    res.status(429).json({ error: 'Recently refreshed. Please wait a few seconds before trying again.' });
+    return;
+  }
+
+  try {
+    const result = await ListingService.refreshListingMetadata(listingId);
+    if (!result) {
+      res.status(404).json({ error: 'Listing not found' });
+      return;
+    }
+
+    metadataRefreshCooldowns.set(listingId, Date.now());
+
+    if (result.changed) {
+      broadcastSSE('leaderboard_update', {
+        listings: ListingService.getListings(),
+        stats: ListingService.getStats()
+      });
+    }
+
+    res.json({ success: true, changed: result.changed, listing: result.listing });
+  } catch (err: any) {
+    console.error('Error refreshing listing metadata:', err);
+    const isReachError = err.message && err.message.includes('Could not reach');
+    res.status(isReachError ? 502 : 400).json({ error: err.message || 'Failed to refresh metadata' });
+  }
+});
+
 // Leaderboard aggregate stats
 app.get('/api/stats', (req: Request, res: Response) => {
   const stats = ListingService.getStats();
